@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
-
+import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
 
 const NUM_HANDS = 1;
 
@@ -11,6 +11,7 @@ export function useHandTracking() {
   const trackerRef = useRef<HandLandmarker | null>(null);
 
   const [status, setStatus] = useState("idle");
+  const [landmarks, setLandmarks] = useState<NormalizedLandmark[]>([]);
 
   async function startCamera() {
     setStatus("starting");
@@ -61,6 +62,21 @@ export function useHandTracking() {
 
   }
 
+  function detectOne() {
+    const video = videoRef.current;
+    const tracker = trackerRef.current;
+
+    if (!video || !tracker) return;
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+
+    const result = tracker.detectForVideo(video, performance.now());
+
+    setLandmarks(result.landmarks[0] ?? []);
+
+    console.log("Detection result:", result);
+    console.log("First hand:", result.landmarks[0]);
+  }
+
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach(track => track.stop());
@@ -68,6 +84,6 @@ export function useHandTracking() {
     };
   }, []);
 
-  return { videoRef, startCamera, status };
+  return { videoRef, startCamera, detectOne, status, landmarks };
 
 }
