@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+
+
+const NUM_HANDS = 1;
+
 
 export function useHandTracking() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const trackerRef = useRef<HandLandmarker | null>(null);
 
   const [status, setStatus] = useState("idle");
 
@@ -27,12 +33,28 @@ export function useHandTracking() {
       video.playsInline = true;
 
       await video.play();
-
       videoRef.current = video;
+      console.log("Camera ready:", video.videoWidth, video.videoHeight);
+
+      setStatus("loading-model");
+      const assetBase = `${import.meta.env.BASE_URL}mediapipe/`;
+      const vision = await FilesetResolver.forVisionTasks(`${assetBase}wasm`);
+      const tracker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: `${assetBase}hand_landmarker.task`,
+        },
+        runningMode: "VIDEO",
+        numHands: NUM_HANDS,
+      });
+      trackerRef.current = tracker;
+      console.log("Hand tracker ready: ", tracker);
       setStatus("running");
 
-      console.log("Camera ready:", video.videoWidth, video.videoHeight);
+
     } catch (error) {
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      trackerRef.current?.close();
+      trackerRef.current = null;
       setStatus("error");
       console.error("Camera failed:", error);
     }
@@ -42,6 +64,7 @@ export function useHandTracking() {
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach(track => track.stop());
+      trackerRef.current?.close();
     };
   }, []);
 

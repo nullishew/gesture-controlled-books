@@ -8,7 +8,12 @@ function App() {
   const { videoRef, startCamera, status } = useHandTracking();
   return (
     <main>
-      <button onClick={startCamera}>StartCamera</button>
+      <button
+        onClick={startCamera}
+        disabled={status !== "idle" && status !== "error"}
+      >
+        Start camera
+      </button>
       <p>Camera: {status}</p>
       <section id="scene-container">
         <Canvas camera={{ position: [0, 0, 5], fov: 45 }}>
