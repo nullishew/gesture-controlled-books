@@ -5,7 +5,7 @@ import SpellScene from './scene/SpellScene';
 import { useHandTracking } from './hooks/useHandTracking';
 
 function App() {
-  const { startCamera, detectOne, status, landmarks } = useHandTracking();
+  const { startCamera, status, landmarks } = useHandTracking();
   return (
     <main>
       <button
@@ -15,11 +15,11 @@ function App() {
         Start camera
       </button>
       <p>Camera: {status}</p>
-      <button onClick={detectOne} disabled={status !== "running"}>Detect one frame</button>
+      {/* <button onClick={detectOne} disabled={status !== "running"}>Detect one frame</button> */}
       <p>landmarks: {landmarks.length}</p>
-      <section id="scene-container">
+      <section id="scene-container" style={{height: "65vh"}}>
         <Canvas camera={{ position: [0, 0, 5], fov: 45 }}>
-          <SpellScene />
+          <SpellScene landmarks={landmarks}/>
         </Canvas>
       </section>
       <div id="hud">

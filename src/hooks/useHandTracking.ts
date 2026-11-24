@@ -62,20 +62,59 @@ export function useHandTracking() {
 
   }
 
-  function detectOne() {
+  // function detectOne() {
+  //   const video = videoRef.current;
+  //   const tracker = trackerRef.current;
+
+  //   if (!video || !tracker) return;
+  //   if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+
+  //   const result = tracker.detectForVideo(video, performance.now());
+
+  //   setLandmarks(result.landmarks[0] ?? []);
+
+  //   console.log("Detection result:", result);
+  //   console.log("First hand:", result.landmarks[0]);
+  // }
+
+  useEffect(() => {
+    if (status !== "running") return;
     const video = videoRef.current;
     const tracker = trackerRef.current;
-
     if (!video || !tracker) return;
-    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
 
-    const result = tracker.detectForVideo(video, performance.now());
+    let requestId = 0;
+    let lastVideoTime = -1;
 
-    setLandmarks(result.landmarks[0] ?? []);
+    function detectFrame() {
+      if (!video || !tracker) return;
+      try {
+        const hasFrame = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+        const isNewFrame = video.currentTime !== lastVideoTime;
+        if (hasFrame && isNewFrame) {
+          lastVideoTime = video.currentTime;
+          const result = tracker.detectForVideo(video, performance.now());
+          setLandmarks(result.landmarks[0] ?? []);
+        }
+        requestId = requestAnimationFrame(detectFrame);
+      } catch (error) {
+        console.error("Hand detection failed:", error);
+        setLandmarks([]);
+        setStatus("error");
 
-    console.log("Detection result:", result);
-    console.log("First hand:", result.landmarks[0]);
-  }
+        streamRef.current?.getTracks().forEach(track => track.stop());
+        tracker.close();
+        trackerRef.current = null;
+      }
+    }
+
+    requestId = requestAnimationFrame(detectFrame);
+    return () => {
+      cancelAnimationFrame(requestId);
+    }
+  }, [status]);
+
+  
 
   useEffect(() => {
     return () => {
@@ -84,6 +123,7 @@ export function useHandTracking() {
     };
   }, []);
 
-  return { videoRef, startCamera, detectOne, status, landmarks };
+  // return { videoRef, startCamera, detectOne, status, landmarks };
+  return { videoRef, startCamera, status, landmarks };
 
 }
