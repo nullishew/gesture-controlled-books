@@ -1,27 +1,34 @@
 import { Suspense } from "react";
 import HandSkeleton from "../components/handSkeleton";
-import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type { TrackedHand } from "../hooks/useHandTracking";
 import HandModel from "../components/handModel";
 
 
 
 type SpellSceneProps = {
-  landmarks: NormalizedLandmark[];
-  worldLandmarks: Landmark[];
-  handedness: "Left" | "Right" | null;
+  hands: TrackedHand[];
 };
 
-export default function SpellScene({ landmarks, worldLandmarks, handedness }: SpellSceneProps) {
+export default function SpellScene({ hands }: SpellSceneProps) {
   return (
     <>
       <color attach="background" args={["#111827"]} />
-      <HandSkeleton worldLandmarks={worldLandmarks} />
+      {hands.map((hand) => (
+        <HandSkeleton key={hand.id} worldLandmarks={hand.worldLandmarks} />
+      ))}
 
       <ambientLight intensity={1.5} />
       <directionalLight position={[1, 2, 3]} intensity={2} />
 
       <Suspense fallback={null}>
-        <HandModel landmarks={landmarks} worldLandmarks={worldLandmarks} handedness={handedness} />
+        {hands.map((hand) => (
+          <HandModel
+            key={hand.id}
+            landmarks={hand.landmarks}
+            worldLandmarks={hand.worldLandmarks}
+            handedness={hand.handedness}
+          />
+        ))}
       </Suspense>
     </>
   );

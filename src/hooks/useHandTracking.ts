@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 
-const NUM_HANDS = 1;
+const NUM_HANDS = 2;
+
+export type TrackedHand = {
+  id: string;
+  landmarks: NormalizedLandmark[];
+  worldLandmarks: Landmark[];
+  handedness: "Left" | "Right";
+};
 
 export function useHandTracking() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -10,12 +17,11 @@ export function useHandTracking() {
   const trackerRef = useRef<HandLandmarker | null>(null);
 
   const [status, setStatus] = useState("idle");
-  const [landmarks, setLandmarks] = useState<NormalizedLandmark[]>([]);
-  const [worldLandmarks, setWorldLandmarks] = useState<Landmark[]>([]);
-  const [handedness, setHandedness] = useState<"Left" | "Right" | null>(null);
+  const [hands, setHands] = useState<TrackedHand[]>([]);
 
   async function startCamera() {
     setStatus("starting");
+    setHands([]);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -78,17 +84,25 @@ export function useHandTracking() {
         if (hasFrame && isNewFrame) {
           lastVideoTime = video.currentTime;
           const result = tracker.detectForVideo(video, performance.now());
-          setLandmarks(result.landmarks[0] ?? []);
-          setWorldLandmarks(result.worldLandmarks[0] ?? []);
-          const label = result.handedness[0]?.[0]?.categoryName;
-          setHandedness((label === "Left" || label === "Right") ? label : null);
+          const detectedHands: TrackedHand[] = [];
+          const counts = { Left: 0, Right: 0 };
+          result.landmarks.forEach((landmarks, index) => {
+            const label = result.handedness[index]?.[0]?.categoryName;
+            const worldLandmarks = result.worldLandmarks[index];
+            if ((label !== "Left" && label !== "Right") || !worldLandmarks) return;
+            detectedHands.push({
+              id: `${label}-${counts[label]++}`,
+              landmarks,
+              worldLandmarks,
+              handedness: label,
+            });
+          });
+          setHands(detectedHands);
         }
         requestId = requestAnimationFrame(detectFrame);
       } catch (error) {
         console.error("Hand detection failed:", error);
-        setLandmarks([]);
-        setWorldLandmarks([]);
-        setHandedness(null);
+        setHands([]);
         setStatus("error");
 
         streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -114,8 +128,6 @@ export function useHandTracking() {
     videoRef,
     startCamera,
     status,
-    landmarks,
-    worldLandmarks,
-    handedness,
+    hands,
   };
 }
