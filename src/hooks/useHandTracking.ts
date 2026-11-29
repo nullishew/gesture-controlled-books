@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
-import type { NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 
 const NUM_HANDS = 1;
-
 
 export function useHandTracking() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -12,6 +11,8 @@ export function useHandTracking() {
 
   const [status, setStatus] = useState("idle");
   const [landmarks, setLandmarks] = useState<NormalizedLandmark[]>([]);
+  const [worldLandmarks, setWorldLandmarks] = useState<Landmark[]>([]);
+  const [handedness, setHandedness] = useState<"Left" | "Right" | null>(null);
 
   async function startCamera() {
     setStatus("starting");
@@ -43,6 +44,7 @@ export function useHandTracking() {
       const tracker = await HandLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: `${assetBase}hand_landmarker.task`,
+          delegate: "GPU",
         },
         runningMode: "VIDEO",
         numHands: NUM_HANDS,
@@ -50,32 +52,14 @@ export function useHandTracking() {
       trackerRef.current = tracker;
       console.log("Hand tracker ready: ", tracker);
       setStatus("running");
-
-
     } catch (error) {
-      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current?.getTracks().forEach((track) => track.stop());
       trackerRef.current?.close();
       trackerRef.current = null;
       setStatus("error");
       console.error("Camera failed:", error);
     }
-
   }
-
-  // function detectOne() {
-  //   const video = videoRef.current;
-  //   const tracker = trackerRef.current;
-
-  //   if (!video || !tracker) return;
-  //   if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-
-  //   const result = tracker.detectForVideo(video, performance.now());
-
-  //   setLandmarks(result.landmarks[0] ?? []);
-
-  //   console.log("Detection result:", result);
-  //   console.log("First hand:", result.landmarks[0]);
-  // }
 
   useEffect(() => {
     if (status !== "running") return;
@@ -95,14 +79,19 @@ export function useHandTracking() {
           lastVideoTime = video.currentTime;
           const result = tracker.detectForVideo(video, performance.now());
           setLandmarks(result.landmarks[0] ?? []);
+          setWorldLandmarks(result.worldLandmarks[0] ?? []);
+          const label = result.handedness[0]?.[0]?.categoryName;
+          setHandedness((label === "Left" || label === "Right") ? label : null);
         }
         requestId = requestAnimationFrame(detectFrame);
       } catch (error) {
         console.error("Hand detection failed:", error);
         setLandmarks([]);
+        setWorldLandmarks([]);
+        setHandedness(null);
         setStatus("error");
 
-        streamRef.current?.getTracks().forEach(track => track.stop());
+        streamRef.current?.getTracks().forEach((track) => track.stop());
         tracker.close();
         trackerRef.current = null;
       }
@@ -111,19 +100,22 @@ export function useHandTracking() {
     requestId = requestAnimationFrame(detectFrame);
     return () => {
       cancelAnimationFrame(requestId);
-    }
+    };
   }, [status]);
-
-  
 
   useEffect(() => {
     return () => {
-      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current?.getTracks().forEach((track) => track.stop());
       trackerRef.current?.close();
     };
   }, []);
 
-  // return { videoRef, startCamera, detectOne, status, landmarks };
-  return { videoRef, startCamera, status, landmarks };
-
+  return {
+    videoRef,
+    startCamera,
+    status,
+    landmarks,
+    worldLandmarks,
+    handedness,
+  };
 }
