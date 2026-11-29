@@ -1,4 +1,4 @@
-import type { Landmark } from "@mediapipe/tasks-vision";
+import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { Bone, Group, Matrix4, Quaternion, SkeletonHelper, Vector3 } from "three";
@@ -8,6 +8,7 @@ import { clone } from "three/addons/utils/SkeletonUtils.js";
 type Handedness = "Left" | "Right";
 type Point = { x: number; y: number; z: number };
 type Props = {
+  landmarks: NormalizedLandmark[];
   worldLandmarks: Landmark[];
   handedness: Handedness | null;
 };
@@ -15,6 +16,7 @@ type Props = {
 // Native handedness of the GLB; calibrate once against a known hand.
 const MODEL_HAND: Handedness = "Right";
 const MIRROR_DISPLAY = false;
+const HAND_PLANE_ORIGIN = new Vector3(0, 0, 0);
 
 const FINGER_CHAINS = [
   // This rig has no separate thumb CMC pivot (landmark 1).
@@ -142,7 +144,7 @@ function applyPose(rig: Rig, pose: PreparedPose, display: Group, hand: Group) {
   return true;
 }
 
-export default function HandModel({ worldLandmarks, handedness }: Props) {
+export default function HandModel({ landmarks, worldLandmarks, handedness }: Props) {
   const { scene } = useLoader(
     GLTFLoader,
     `${import.meta.env.BASE_URL}models/rigged_lowpoly_hand.glb`,
@@ -170,11 +172,24 @@ export default function HandModel({ worldLandmarks, handedness }: Props) {
     };
   }, [rig, threeScene]);
 
-  useFrame(() => {
+  useFrame((state) => {
     const display = displayRef.current;
     const hand = handRef.current;
     if (!display || !hand) return;
-    const pose = prepareHandPose(worldLandmarks, handedness);
+    const wrist = landmarks[0];
+    const pose = wrist && Number.isFinite(wrist.x) && Number.isFinite(wrist.y)
+      ? prepareHandPose(worldLandmarks, handedness)
+      : null;
+    if (pose) {
+      const viewport = state.viewport.getCurrentViewport(state.camera, HAND_PLANE_ORIGIN, state.size);
+      // Anchor the wrist to mirrored image coordinates on z=0.
+      const poseWrist = pose.points[0];
+      display.position.set(
+        (0.5 - wrist.x) * viewport.width - poseWrist.x * pose.displayX,
+        (0.5 - wrist.y) * viewport.height - poseWrist.y,
+        -poseWrist.z,
+      );
+    }
     const visible = pose !== null && applyPose(rig, pose, display, hand);
     hand.visible = visible;
     if (helperRef.current) helperRef.current.visible = visible;

@@ -14,7 +14,7 @@ function App() {
       <p>landmarks: {landmarks.length}</p>
       <section id="scene-container" style={{ height: "65vh" }}>
         <Canvas camera={{ position: [0, 0, 0.8], fov: 50, near: 0.01, far: 100 }}>
-          <SpellScene worldLandmarks={worldLandmarks} handedness={handedness} />
+          <SpellScene landmarks={landmarks} worldLandmarks={worldLandmarks} handedness={handedness} />
         </Canvas>
       </section>
       <div id="hud"></div>
