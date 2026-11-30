@@ -1,9 +1,10 @@
 import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { Bone, Group, Matrix4, Quaternion, SkeletonHelper, Vector3 } from "three";
+import { Bone, Group, Matrix4, Mesh, Plane, Quaternion, Raycaster, SkeletonHelper, SkinnedMesh, Vector2, Vector3 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { createTrackedHandMaterial, createTrackedHandOutline } from "./trackedHandMaterial";
 
 type Handedness = "Left" | "Right";
 type Point = { x: number; y: number; z: number };
@@ -16,7 +17,8 @@ type Props = {
 // Native handedness of the GLB; calibrate once against a known hand.
 const MODEL_HAND: Handedness = "Right";
 const MIRROR_DISPLAY = false;
-const HAND_PLANE_ORIGIN = new Vector3(0, 0, 0);
+const HAND_PLANE_ORIGIN = new Vector3(0, 0.985, 0.35);
+let nextHandRenderOrder = 100;
 
 const FINGER_CHAINS = [
   // This rig has no separate thumb CMC pivot (landmark 1).
@@ -69,6 +71,29 @@ function palmOrientation(wrist: Vector3, indexBase: Vector3, littleBase: Vector3
 function createRig(source: Group) {
   // Each instance owns its bones; the cached GLB remains in its original pose.
   const model = clone(source);
+  const material = createTrackedHandMaterial();
+  const outlineMaterial = createTrackedHandOutline();
+  const renderOrder = nextHandRenderOrder;
+  nextHandRenderOrder += 2;
+  const meshes: Mesh[] = [];
+  model.traverse((object) => {
+    if (object instanceof Mesh) {
+      meshes.push(object);
+      object.material = material;
+      object.renderOrder = renderOrder;
+      object.raycast = () => {};
+      object.onBeforeRender = renderer => renderer.clearStencil();
+    }
+  });
+  for (const mesh of meshes) {
+    // Share the posed skeleton so the silhouette follows every finger bend.
+    const outline = mesh.clone(false);
+    outline.material = outlineMaterial;
+    outline.renderOrder = renderOrder + 1;
+    outline.raycast = () => {};
+    outline.onBeforeRender = renderer => renderer.getDrawingBufferSize(outlineMaterial.userData.resolution);
+    mesh.parent?.add(outline);
+  }
   model.updateMatrixWorld(true);
   function bone(name: string) {
     const object = model.getObjectByName(name);
@@ -103,6 +128,8 @@ function createRig(source: Group) {
   );
   return {
     model,
+    material,
+    outlineMaterial,
     wristOffset: wrist.negate(),
     inverseRestPalm: restPalm.invert(),
     segments,
@@ -154,6 +181,10 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
   const displayRef = useRef<Group>(null);
   const handRef = useRef<Group>(null);
   const helperRef = useRef<SkeletonHelper | null>(null);
+  const placement = useRef({
+    pointer: new Vector2(), ray: new Raycaster(), plane: new Plane(),
+    normal: new Vector3(), anchor: new Vector3(), offset: new Vector3(),
+  });
 
   useEffect(() => {
     const helper = new SkeletonHelper(rig.model);
@@ -172,6 +203,16 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
     };
   }, [rig, threeScene]);
 
+  useEffect(() => () => {
+    rig.material.dispose();
+    rig.outlineMaterial.dispose();
+    const skeletons = new Set<SkinnedMesh['skeleton']>();
+    rig.model.traverse((object) => {
+      if (object instanceof SkinnedMesh) skeletons.add(object.skeleton);
+    });
+    skeletons.forEach(skeleton => skeleton.dispose());
+  }, [rig]);
+
   useFrame((state) => {
     const display = displayRef.current;
     const hand = handRef.current;
@@ -181,18 +222,21 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
       ? prepareHandPose(worldLandmarks, handedness)
       : null;
     if (pose) {
-      const viewport = state.viewport.getCurrentViewport(state.camera, HAND_PLANE_ORIGIN, state.size);
-      // Anchor the wrist to mirrored image coordinates on z=0.
-      const poseWrist = pose.points[0];
-      display.position.set(
-        (0.5 - wrist.x) * viewport.width - poseWrist.x * pose.displayX,
-        (0.5 - wrist.y) * viewport.height - poseWrist.y,
-        -poseWrist.z,
+      // Keep the existing wrist control in the new camera's workspace.
+      placement.current.pointer.set(1 - 2 * wrist.x, 1 - 2 * wrist.y);
+      placement.current.ray.setFromCamera(placement.current.pointer, state.camera);
+      placement.current.plane.setFromNormalAndCoplanarPoint(
+        state.camera.getWorldDirection(placement.current.normal), HAND_PLANE_ORIGIN,
       );
+      if (!placement.current.ray.ray.intersectPlane(placement.current.plane, placement.current.anchor)) return;
+      display.quaternion.copy(state.camera.quaternion);
+      placement.current.offset.copy(pose.points[0]);
+      placement.current.offset.x *= pose.displayX;
+      placement.current.offset.applyQuaternion(display.quaternion);
+      display.position.copy(placement.current.anchor).sub(placement.current.offset);
     }
     const visible = pose !== null && applyPose(rig, pose, display, hand);
     hand.visible = visible;
-    if (helperRef.current) helperRef.current.visible = visible;
   });
 
   return (
