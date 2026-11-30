@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
+import type { GestureTracker } from "../gestures";
 
 const NUM_HANDS = 2;
 
@@ -11,7 +12,7 @@ export type TrackedHand = {
   handedness: "Left" | "Right";
 };
 
-export function useHandTracking() {
+export function useHandTracking(gestureTracker: GestureTracker) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef<HandLandmarker | null>(null);
@@ -22,6 +23,7 @@ export function useHandTracking() {
   async function startCamera() {
     setStatus("starting");
     setHands([]);
+    gestureTracker.update([]);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -83,7 +85,8 @@ export function useHandTracking() {
         const isNewFrame = video.currentTime !== lastVideoTime;
         if (hasFrame && isNewFrame) {
           lastVideoTime = video.currentTime;
-          const result = tracker.detectForVideo(video, performance.now());
+          const frameTime = performance.now();
+          const result = tracker.detectForVideo(video, frameTime);
           const detectedHands: TrackedHand[] = [];
           const counts = { Left: 0, Right: 0 };
           result.landmarks.forEach((landmarks, index) => {
@@ -98,11 +101,13 @@ export function useHandTracking() {
             });
           });
           setHands(detectedHands);
+          gestureTracker.update(detectedHands, frameTime, video.videoWidth / video.videoHeight);
         }
         requestId = requestAnimationFrame(detectFrame);
       } catch (error) {
         console.error("Hand detection failed:", error);
         setHands([]);
+        gestureTracker.update([]);
         setStatus("error");
 
         streamRef.current?.getTracks().forEach((track) => track.stop());

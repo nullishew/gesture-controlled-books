@@ -5,11 +5,28 @@ import SpellScene from "./scene/SpellScene";
 import { useHandTracking } from "./hooks/useHandTracking";
 import InstructionBook, { BookOverlay } from "./components/InstructionBook";
 import type { Page } from "./components/InstructionBook";
+import { createSwipe, GestureTracker } from "./gestures";
 
 const bookPages: Page[] = Array.from({ length: 30 }, () => ({}));
 
 function App() {
-  const { startCamera, status, hands } = useHandTracking();
+  const [gestureTracker] = useState(() => new GestureTracker(
+    {
+      swipeLeft: createSwipe("left", "swipeLeft"),
+      swipeRight: createSwipe("right", "swipeRight"),
+    },
+    {
+      swipeLeft: {
+        condition: () => true,
+        apply: () => console.log("swiped left"),
+      },
+      swipeRight: {
+        condition: () => true,
+        apply: () => console.log("swipe right"),
+      },
+    },
+  ));
+  const { startCamera, status, hands } = useHandTracking(gestureTracker);
   const [bookOpen, setBookOpen] = useState(false);
   const [bookVisible, setBookVisible] = useState(false);
   return (
