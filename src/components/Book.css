@@ -1,14 +1,31 @@
-/* Styles printed page and cover content at the 768 x 1086 canvas size used by PageHTML. */
+/* Styles printed content at the 768 x 1086 canvas size used by PageHTML. */
 .book-page { width: 768px; height: 1086px; padding: 76px; color: #082d54; font: 400 34px/1.4 Roboto, sans-serif; position: relative; overflow: hidden; }
 .book-page p { margin: 0 0 38px; color: inherit; font: inherit; }
-.book-page h1 { margin: 0 0 64px; font-size: 64px; line-height: 1.1; font-weight: 500; }
+.book-page h1 { margin: 0 0 52px; font-size: 64px; line-height: 1.1; font-weight: 400; letter-spacing: -0.02em; }
 .book-page .model-caption { position: absolute; top: 75%; left: 76px; right: 76px; color: #16406a; font-size: 30px; }
 
-/* Styles cover text. */
-.book-page .cover-content { color: #e8efff; }
+/* Gives each cover a plain title and room for the triangle. */
+.book-page .cover-content { color: #e8efff; padding-top: 36px; }
+.book-page .cover-content h1 { font-size: 86px; }
+.book-page .cover-mash { padding-top: 90px; }
+.book-page .cover-mash h1 { font-size: 76px; line-height: 1.16; overflow-wrap: anywhere; }
+.book-page .cover-triangle { display: block; width: 360px; height: 360px; margin: 170px auto 0; }
 
-/* Gives study headings a light divider above their body text. */
-.book-page h1 { font-weight: 400; letter-spacing: -0.02em; padding-bottom: 28px; border-bottom: 2px solid #68b4ea; }
+/* Alternates typing density, scale and placement with space for long unbroken runs. */
+.book-page .mash-page { overflow-wrap: anywhere; }
+.book-page .mash-page h1 { font-size: 70px; }
+.book-page .mash-0 { padding-top: 185px; width: 88%; }
+.book-page .mash-0 p { margin-top: 100px; font-size: 44px; }
+.book-page .mash-1 h1 { font-size: 50px; margin-bottom: 65px; }
+.book-page .mash-1 p { font-size: 30px; line-height: 1.5; }
+.book-page .mash-2 { padding-top: 30px; }
+.book-page .mash-2 h1 { font-size: 100px; line-height: 1.02; }
+.book-page .mash-2 p { width: 80%; font-size: 32px; }
+.book-page .mash-2 .mash-aside { margin: 190px 0 0 130px; font-size: 25px; width: 70%; }
+.book-page .mash-3 h1 { font-size: 43px; margin-bottom: 35px; }
+.book-page .mash-3 p { font-size: 26px; line-height: 1.5; }
 
-/* Labels the current study page. */
-.book-page .page-number { font-size: 22px; letter-spacing: 0.08em; margin-bottom: 40px; }
+/* Lets the filler text vary between a few paragraphs and a small isolated fragment. */
+.book-page .lorem-1 { padding-top: 220px; }
+.book-page .lorem-2 h1 { font-size: 110px; margin-bottom: 90px; }
+.book-page .lorem-3 { padding: 90px 40px 0 80px; font-size: 29px; }
