@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { GestureTracker } from "../gestures";
@@ -16,11 +16,38 @@ export function useHandTracking(gestureTracker: GestureTracker) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef<HandLandmarker | null>(null);
+  const sessionRef = useRef(0);
+  const startingRef = useRef(false);
 
   const [status, setStatus] = useState("idle");
   const [hands, setHands] = useState<TrackedHand[]>([]);
 
-  async function startCamera() {
+  const releaseCamera = useCallback((): void => {
+    sessionRef.current++;
+    startingRef.current = false;
+    const video = videoRef.current;
+    videoRef.current = null;
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+    }
+    streamRef.current?.getTracks().forEach(track => track.stop());
+    streamRef.current = null;
+    trackerRef.current?.close();
+    trackerRef.current = null;
+  }, []);
+
+  function stopCamera(): void {
+    releaseCamera();
+    setHands([]);
+    gestureTracker.update([]);
+    setStatus("idle");
+  }
+
+  async function startCamera(): Promise<void> {
+    if (startingRef.current || streamRef.current) return;
+    const session = ++sessionRef.current;
+    startingRef.current = true;
     setStatus("starting");
     setHands([]);
     gestureTracker.update([]);
@@ -34,6 +61,10 @@ export function useHandTracking(gestureTracker: GestureTracker) {
         },
         audio: false,
       });
+      if (session !== sessionRef.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const video = document.createElement("video");
@@ -42,13 +73,15 @@ export function useHandTracking(gestureTracker: GestureTracker) {
       video.muted = true;
       video.playsInline = true;
 
-      await video.play();
       videoRef.current = video;
+      await video.play();
+      if (session !== sessionRef.current) return;
       console.log("Camera ready:", video.videoWidth, video.videoHeight);
 
       setStatus("loading-model");
       const assetBase = `${import.meta.env.BASE_URL}mediapipe/`;
       const vision = await FilesetResolver.forVisionTasks(`${assetBase}wasm`);
+      if (session !== sessionRef.current) return;
       const tracker = await HandLandmarker.createFromOptions(vision, {
         baseOptions: {
           modelAssetPath: `${assetBase}hand_landmarker.task`,
@@ -57,15 +90,20 @@ export function useHandTracking(gestureTracker: GestureTracker) {
         runningMode: "VIDEO",
         numHands: NUM_HANDS,
       });
+      if (session !== sessionRef.current) {
+        tracker.close();
+        return;
+      }
       trackerRef.current = tracker;
       console.log("Hand tracker ready: ", tracker);
       setStatus("running");
     } catch (error) {
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      trackerRef.current?.close();
-      trackerRef.current = null;
+      if (session !== sessionRef.current) return;
+      releaseCamera();
       setStatus("error");
       console.error("Camera failed:", error);
+    } finally {
+      if (session === sessionRef.current) startingRef.current = false;
     }
   }
 
@@ -79,7 +117,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     let lastVideoTime = -1;
 
     function detectFrame() {
-      if (!video || !tracker) return;
+      if (!video || !tracker || videoRef.current !== video || trackerRef.current !== tracker) return;
       try {
         const hasFrame = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
         const isNewFrame = video.currentTime !== lastVideoTime;
@@ -110,9 +148,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
         gestureTracker.update([]);
         setStatus("error");
 
-        streamRef.current?.getTracks().forEach((track) => track.stop());
-        tracker.close();
-        trackerRef.current = null;
+        releaseCamera();
       }
     }
 
@@ -120,18 +156,14 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     return () => {
       cancelAnimationFrame(requestId);
     };
-  }, [status]);
+  }, [status, gestureTracker, releaseCamera]);
 
-  useEffect(() => {
-    return () => {
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      trackerRef.current?.close();
-    };
-  }, []);
+  useEffect(() => releaseCamera, [releaseCamera]);
 
   return {
     videoRef,
     startCamera,
+    stopCamera,
     status,
     hands,
   };

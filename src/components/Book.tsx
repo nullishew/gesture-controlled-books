@@ -4,7 +4,8 @@ import type { ComponentType, ReactElement, ReactNode, RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
-import { BoxGeometry, Color, DoubleSide, EdgesGeometry, Group, MathUtils, Vector3 } from 'three';
+import { Color, DoubleSide, ExtrudeGeometry, Group, MathUtils, Matrix4, MeshBasicMaterial, Shape, ShapeGeometry, Vector2, Vector3 } from 'three';
+import type { Camera } from 'three';
 import { CSS3DObject, CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 import './Book.css';
 
@@ -20,10 +21,13 @@ export const BOARD_CLEARANCE = 0.0005;
 const TURN_SECONDS = 1.05;
 const COVER_SECONDS = 1.25;
 
-export type BookMotion = { position: number; target: number; sheets: number[] };
+export type BookMotion = {
+  position: number; target: number; sheets: number[];
+  open: boolean; spread: number; coverTime: number;
+};
 
 export function createBookMotion(count: number): BookMotion {
-  return { position: 0, target: 0, sheets: Array(count).fill(0) };
+  return { position: 0, target: 0, sheets: Array(count).fill(0), open: true, spread: 0, coverTime: -Infinity };
 }
 
 function clamp(value: number, low = 0, high = 1) {
@@ -37,6 +41,23 @@ function smooth(value: number) {
 
 export function requestTurn(motion: BookMotion, direction: number): void {
   motion.target = clamp(motion.target + direction, -1, motion.sheets.length + 1);
+}
+
+export function setBookOpen(motion: BookMotion, open: boolean, time = performance.now()): void {
+  if (motion.open === open) return;
+  if (!open) motion.spread = clamp(motion.target, 0, motion.sheets.length);
+  motion.open = open;
+  motion.coverTime = time;
+  motion.target = open ? motion.spread : -1;
+}
+
+export function canPage(motion: BookMotion, time = performance.now()): boolean {
+  return motion.open && time - motion.coverTime > 180
+    && bookPose(motion.position, motion.sheets.length).openness > 0.95;
+}
+
+export function requestPage(motion: BookMotion, direction: number, time = performance.now()): void {
+  if (canPage(motion, time)) motion.target = clamp(motion.target + direction, 0, motion.sheets.length);
 }
 
 function advanceBook(motion: BookMotion, delta: number): void {
@@ -85,16 +106,24 @@ export type PageProps = { opacity: RefObject<number> };
 export type PageContent = ComponentType<PageProps>;
 
 // Keeps the HTML lined up with the book's camera and hinges.
+const cssScale = new Matrix4().makeScale(1000, 1000, 1000);
+
 function BookHTML(): null {
-  const { gl, size } = useThree();
+  const { gl, size, camera } = useThree();
   const renderer = useMemo(() => new CSS3DRenderer(), []);
+  const cssCamera = useMemo<Camera>(() => camera.clone(), [camera]);
   useLayoutEffect(() => { renderer.setSize(size.width, size.height); }, [renderer, size]);
   useEffect(() => {
     Object.assign(renderer.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' });
     gl.domElement.parentElement?.appendChild(renderer.domElement);
     return () => renderer.domElement.remove();
   }, [renderer, gl]);
-  useFrame(({ scene, camera }) => renderer.render(scene, camera));
+  useFrame(({ scene, camera }) => {
+    // Use pixel-sized CSS transforms without moving the WebGL scene.
+    cssCamera.copy(camera, false);
+    cssCamera.position.multiplyScalar(1000);
+    renderer.render(scene, cssCamera);
+  });
   return null;
 }
 
@@ -102,7 +131,11 @@ export function PageHTML({ children, opacity }: PageProps & { children: ReactNod
   const object = useMemo(() => {
     const element = document.createElement('div');
     element.className = 'book-page';
-    return new CSS3DObject(element);
+    const object = new CSS3DObject(element);
+    const matrix = new Matrix4();
+    object.onBeforeRender = () => { matrix.copy(object.matrixWorld); object.matrixWorld.premultiply(cssScale); };
+    object.onAfterRender = () => { object.matrixWorld.copy(matrix); };
+    return object;
   }, []);
   const objectRef = useRef(object);
   useLayoutEffect(() => {
@@ -127,19 +160,55 @@ type BookPageProps = {
   onClick: (event: ThreeEvent<MouseEvent>) => void;
 };
 
+function panelShape(width: number, height: number, radius: number): Shape {
+  const x = width / 2;
+  const y = height / 2;
+  return new Shape().moveTo(-x + radius, -y)
+    .lineTo(x - radius, -y).quadraticCurveTo(x, -y, x, -y + radius)
+    .lineTo(x, y - radius).quadraticCurveTo(x, y, x - radius, y)
+    .lineTo(-x + radius, y).quadraticCurveTo(-x, y, -x, y - radius)
+    .lineTo(-x, -y + radius).quadraticCurveTo(-x, -y, -x + radius, -y);
+}
+
+// Keeps the field translucent and puts the light in a soft gradient around its edges.
+function panelMaterial(width: number, height: number, radius: number, opacity = 0.5): MeshBasicMaterial {
+  const material = new MeshBasicMaterial({ transparent: true, opacity, depthWrite: false, toneMapped: false });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      panelHalf: { value: new Vector2(width / 2, height / 2) }, panelRadius: { value: radius },
+      panelBlue: { value: new Color('#21445b') }, panelViolet: { value: new Color('#353c56') },
+      panelEdge: { value: new Color('#7eaccb') },
+    });
+    shader.vertexShader = 'varying vec2 panelPosition;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\npanelPosition = position.xy;');
+    shader.fragmentShader = 'varying vec2 panelPosition; uniform vec2 panelHalf; uniform float panelRadius;\nuniform vec3 panelBlue, panelViolet, panelEdge;\n' + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float tint = smoothstep(-0.65, 0.65, panelPosition.x + panelPosition.y * 0.45);
+      vec2 corner = abs(panelPosition) - panelHalf + panelRadius;
+      float edge = length(max(corner, 0.0)) + min(max(corner.x, corner.y), 0.0) - panelRadius;
+      float halo = 1.0 - smoothstep(0.0, 0.055, abs(edge));
+      float rim = 1.0 - smoothstep(0.0, 0.0025 + fwidth(edge), abs(edge));
+      vec3 edgeColor = mix(panelEdge, panelViolet * 1.8, tint * 0.45);
+      diffuseColor.rgb *= mix(mix(panelBlue, panelViolet, tint), edgeColor, halo * 0.35 + rim * 0.35);
+      diffuseColor.a *= 0.65 + halo * 0.35;
+      diffuseColor.a = mix(diffuseColor.a, 0.55, rim * 0.6);
+    `);
+  };
+  material.customProgramCacheKey = () => 'workbook-field-v2';
+  return material;
+}
+
 function BookPage({ Content, width = 1, height = PAGE_HEIGHT, position, back = false, cover = false,
   sample, onClick }: BookPageProps): ReactElement {
   const root = useRef<Group>(null);
   const content = useRef<Group>(null);
   const opacity = useRef(0);
   const scratch = useMemo(() => ({ normal: new Vector3(), point: new Vector3() }), []);
-  const uniforms = useMemo(() => ({ paper: { value: new Color('#24649d') }, height: { value: height } }), [height]);
-  const outline = useMemo(() => new Float32Array([
-    -width / 2, -height / 2, 0.00005, width / 2, -height / 2, 0.00005,
-    width / 2, -height / 2, 0.00005, width / 2, height / 2, 0.00005,
-    width / 2, height / 2, 0.00005, -width / 2, height / 2, 0.00005,
-    -width / 2, height / 2, 0.00005, -width / 2, -height / 2, 0.00005,
-  ]), [width, height]);
+  const geometry = useMemo(() => new ShapeGeometry(panelShape(width, height, (cover ? 9 : 6) / 210), 8),
+    [width, height, cover]);
+  const material = useMemo(() => cover ? undefined : panelMaterial(width, height, 6 / 210), [width, height, cover]);
+  useEffect(() => () => { geometry.dispose(); material?.dispose(); }, [geometry, material]);
   useFrame(({ camera }) => {
     if (!root.current || !content.current) return;
     root.current.updateWorldMatrix(true, false);
@@ -152,28 +221,16 @@ function BookPage({ Content, width = 1, height = PAGE_HEIGHT, position, back = f
     content.current.visible = exposure > 0.001;
   }, -1);
   return <group ref={root} position={position} rotation={[0, back ? Math.PI : 0, 0]}>
-    <mesh renderOrder={-100} onClick={onClick}>
-      <planeGeometry args={[width, height]} />
-      <meshBasicMaterial colorWrite={false} depthWrite side={DoubleSide} />
+    <mesh geometry={geometry} renderOrder={-100} onClick={onClick}>
+      <meshBasicMaterial colorWrite={false} depthWrite={!cover} side={DoubleSide} />
     </mesh>
     <group ref={content} visible={false}>
-    {!cover && <mesh position={[0, 0, 0.0002]} raycast={() => {}}>
-      <planeGeometry args={[width, height]} />
-      <shaderMaterial uniforms={uniforms} transparent depthWrite={false} toneMapped={false}
-        vertexShader={`varying vec2 pageUv;
-          void main() { pageUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`}
-        fragmentShader={`varying vec2 pageUv; uniform vec3 paper; uniform float height;
-          void main() {
-            float rows = pageUv.y * height * 145.0;
-            float raster = 1.0 - smoothstep(0.12, 0.12 + fwidth(rows), abs(fract(rows) - 0.5));
-            gl_FragColor = vec4(paper, 0.48 + raster * 0.06);
-            #include <colorspace_fragment>
-          }`} />
-    </mesh>}
-    <lineSegments raycast={() => {}}>
-      <bufferGeometry><bufferAttribute attach="attributes-position" args={[outline, 3]} /></bufferGeometry>
-      <lineBasicMaterial color="#82b6ff" transparent opacity={cover ? 0.8 : 0.4} depthWrite={false} toneMapped={false} />
-    </lineSegments>
+    {!cover && <>
+      <mesh geometry={geometry} material={material} position={[0, 0, 0.0002]} raycast={() => {}} />
+      <mesh geometry={geometry} position={[0, 0, 0.0004]} receiveShadow raycast={() => {}}>
+        <shadowMaterial color="#07121c" opacity={0.22} depthWrite={false} />
+      </mesh>
+    </>}
     {Content && <Content opacity={opacity} />}
     </group>
   </group>;
@@ -185,27 +242,30 @@ export type Workbook = {
   motion: BookMotion;
 };
 
-function CoverEdges({ z }: { z: number }): ReactElement {
+function CoverBoard({ z }: { z: number }): ReactElement {
   const geometry = useMemo(() => {
-    const box = new BoxGeometry(COVER_WIDTH, COVER_HEIGHT, COVER_THICKNESS);
-    const edges = new EdgesGeometry(box);
-    box.dispose();
-    return edges;
+    const bevel = 0.4 / 210;
+    const board = new ExtrudeGeometry(panelShape(COVER_WIDTH, COVER_HEIGHT, 9 / 210), {
+      depth: COVER_THICKNESS - 2 * bevel, bevelEnabled: true,
+      bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1, curveSegments: 8, steps: 1,
+    });
+    // Keep the bevel inside the existing cover bounds and hinge clearance.
+    board.computeBoundingBox();
+    const size = board.boundingBox!.getSize(new Vector3());
+    board.scale(COVER_WIDTH / size.x, COVER_HEIGHT / size.y, COVER_THICKNESS / size.z);
+    return board.center();
   }, []);
-  useEffect(() => () => geometry.dispose(), [geometry]);
+  const material = useMemo(() => {
+    const face = panelMaterial(COVER_WIDTH, COVER_HEIGHT, 9 / 210, 0.24);
+    face.depthWrite = true;
+    return face;
+  }, []);
+  useEffect(() => () => { geometry.dispose(); material.dispose(); }, [geometry, material]);
   return <group position={[COVER_WIDTH / 2, 0, z]}>
-    <mesh raycast={() => {}}>
-      <boxGeometry args={[COVER_WIDTH, COVER_HEIGHT, COVER_THICKNESS]} />
-      <meshBasicMaterial attach="material-0" color="#1c4771" toneMapped={false} />
-      <meshBasicMaterial attach="material-1" color="#1c4771" toneMapped={false} />
-      <meshBasicMaterial attach="material-2" color="#1c4771" toneMapped={false} />
-      <meshBasicMaterial attach="material-3" color="#1c4771" toneMapped={false} />
-      <meshBasicMaterial attach="material-4" color="#102c4b" toneMapped={false} />
-      <meshBasicMaterial attach="material-5" color="#102c4b" toneMapped={false} />
+    <mesh geometry={geometry} raycast={() => {}}>
+      <primitive object={material} attach="material-0" />
+      <meshBasicMaterial attach="material-1" color="#597d9c" transparent opacity={0.35} toneMapped={false} />
     </mesh>
-    <lineSegments geometry={geometry} raycast={() => {}}>
-      <lineBasicMaterial color="#82b6ff" transparent opacity={0.65} depthWrite={false} toneMapped={false} />
-    </lineSegments>
   </group>;
 }
 
@@ -257,7 +317,7 @@ function Book({ book }: { book: Workbook }): ReactElement {
   function turn(event: ThreeEvent<MouseEvent>): void {
     event.stopPropagation();
     const point = root.current?.worldToLocal(event.point.clone());
-    if (point) requestTurn(book.motion, point.x < 0 ? -1 : 1);
+    if (point) requestPage(book.motion, point.x < 0 ? -1 : 1);
   }
   function coverSample(front: boolean, inside: boolean): { gap: number; progress: number } {
     const pose = bookPose(book.motion.position, count);
@@ -270,7 +330,7 @@ function Book({ book }: { book: Workbook }): ReactElement {
   return <group ref={root} position={[0, 0.095, 0.11]} scale={0.210} name="holographic-workbook">
     <BookHTML />
     <group ref={backCover} position={[0, 0, axis]} name="back-cover">
-      <CoverEdges z={-outer} />
+      <CoverBoard z={-outer} />
       <BookPage {...coverProps} Content={book.cover.InsideBack} position={[COVER_WIDTH / 2, 0, -outer + COVER_THICKNESS / 2]}
         sample={() => coverSample(false, true)} />
       <BookPage {...coverProps} Content={book.cover.Back} position={[COVER_WIDTH / 2, 0, -outer - COVER_THICKNESS / 2]} back
@@ -278,11 +338,11 @@ function Book({ book }: { book: Workbook }): ReactElement {
     </group>
     <mesh position={[0, 0, axis]} raycast={() => {}}>
       <boxGeometry args={[0.009, COVER_HEIGHT, outer * 2 + COVER_THICKNESS]} />
-      <meshBasicMaterial color="#2871ab" toneMapped={false} />
+      <meshBasicMaterial color="#597d9c" transparent opacity={0.45} toneMapped={false} />
     </mesh>
     {book.sheets.map((sheet, index) => <BookSheet key={index} sheet={sheet} index={index} book={book} turn={turn} />)}
     <group ref={frontCover} position={[0, 0, axis]} name="front-cover">
-      <CoverEdges z={outer} />
+      <CoverBoard z={outer} />
       <BookPage {...coverProps} Content={book.cover.Front} position={[COVER_WIDTH / 2, 0, outer + COVER_THICKNESS / 2]}
         sample={() => coverSample(true, false)} />
       <BookPage {...coverProps} Content={book.cover.InsideFront} position={[COVER_WIDTH / 2, 0, outer - COVER_THICKNESS / 2]} back

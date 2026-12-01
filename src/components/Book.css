@@ -1,4 +1,4 @@
-.book-page { width: 768px; height: 1086px; padding: 76px; color: #e2f4ff; font: 34px/1.25 Roboto, sans-serif; pointer-events: none !important; backface-visibility: hidden; }
+.book-page { width: 768px; height: 1086px; padding: 76px; color: #f0f4ff; font: 400 34px/1.4 Roboto, sans-serif; pointer-events: none !important; backface-visibility: hidden; }
 .book-page p { margin: 0 0 38px; color: inherit; font: inherit; }
-.book-page h1 { margin: 0 0 64px; font-size: 69px; line-height: 1.08; font-weight: 500; }
-.book-page .model-caption { position: absolute; top: 76%; left: 10%; right: 10%; }
+.book-page h1 { margin: 0 0 64px; font-size: 64px; line-height: 1.1; font-weight: 500; }
+.book-page .model-caption { position: absolute; top: 75%; left: 76px; right: 76px; color: #d2ddff; font-size: 30px; }
