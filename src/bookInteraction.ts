@@ -1,3 +1,4 @@
+// Handles book selection, reading tilt and swipe targeting.
 import { Plane, Raycaster, Vector2, Vector3 } from 'three';
 import type { Camera, Group } from 'three';
 import type { TrackedHand } from './hooks/useHandTracking';
@@ -5,8 +6,10 @@ import { measurePalm } from './gestures';
 import { bindingAxis, bookPose, COVER_HEIGHT, COVER_WIDTH, PAGE_HEIGHT, PAGE_WIDTH } from './components/Book';
 import type { Workbook } from './components/Book';
 
+// Pairs each workbook with its current scene transform for hit testing, including books still moving.
 export type BookTarget = { book: Workbook; group: Group; reading: boolean };
 
+// Tracks the current book view and hand interaction.
 export class BookView {
   camera: Camera | null = null;
   group: Group | null = null;
@@ -14,27 +17,29 @@ export class BookView {
   targets: BookTarget[] = [];
   hovered: Workbook | null = null;
   onSelect?: (book: Workbook, time: number) => void;
-  private grip: { id: string; y: number; angle: number; direction: number; target: BookTarget; cancelled: boolean } | null = null;
+  // A grip keeps one hand's starting height and tilt until release. Pinch edges are tracked per hand.
+  private grip: { id: string; y: number; angle: number; direction: number } | null = null;
   private pinched = new Map<string, boolean>();
   private blockedUntil = -Infinity;
 
   get tilting(): boolean { return this.grip !== null; }
-  get selecting(): Workbook | null {
-    return this.grip && !this.grip.target.reading && !this.grip.cancelled ? this.grip.target.book : null;
-  }
 
+  // Refreshes the moving book targets from the scene animation loop.
   setTargets(targets: BookTarget[]): void { this.targets = targets; }
 
+  // Restores the default reading angle and releases any captured tilt.
   resetTilt(): void {
     this.tilt = -0.28;
     this.grip = null;
   }
 
+  // Returns the ray distance to a book's rectangular footprint, or Infinity for a miss.
   private hit(x: number, y: number, target: BookTarget, margin = 1): number {
     if (!this.camera) return Infinity;
-    const root = target.group.getObjectByName('holographic-workbook');
+    const root = target.group.getObjectByName('workbook');
     if (!root) return Infinity;
     root.updateWorldMatrix(true, false);
+    // Intersect the binding plane, then test bounds in book space so placement, tilt and scale are included.
     plane.set(new Vector3(0, 0, 1), -bindingAxis(target.book.sheets.length)).applyMatrix4(root.matrixWorld);
     ray.setFromCamera(new Vector2(1 - 2 * x, 1 - 2 * y), this.camera);
     if (!ray.ray.intersectPlane(plane, point)) return Infinity;
@@ -48,6 +53,7 @@ export class BookView {
       && Math.abs(point.y) <= COVER_HEIGHT * margin / 2 ? distance : Infinity;
   }
 
+  // Selects on a new pinch or drags a captured reading tilt. Returns true while other gestures are blocked.
   updateTilt(hands: readonly TrackedHand[], time: number): boolean {
     this.hovered = null;
     const owner = this.grip?.id;
@@ -59,9 +65,11 @@ export class BookView {
         this.pinched.set(hand.id, true);
         continue;
       }
+      // Measures the pinch and finds the book under it.
       const world = hand.worldLandmarks;
       const distance = (a: number, b: number): number => Math.hypot(
         world[a].x - world[b].x, world[a].y - world[b].y, world[a].z - world[b].z);
+      // Wrist 0 to middle knuckle 9 supplies scale. Thumb tip 4 can pinch any fingertip (8/12/16/20).
       const length = distance(0, 9);
       if (length < 1e-6) continue;
       const fingers = [8, 12, 16, 20];
@@ -71,6 +79,7 @@ export class BookView {
       const tip = hand.landmarks[finger];
       const x = (thumb.x + tip.x) / 2;
       const y = (thumb.y + tip.y) / 2;
+      // Choose the nearest intersected book when their projected footprints overlap.
       let nearest: BookTarget | null = null;
       let depth = Infinity;
       for (const target of this.targets) {
@@ -79,19 +88,25 @@ export class BookView {
       }
       if (!this.grip && nearest) this.hovered = nearest.book;
       const wasPinched = this.pinched.get(hand.id) ?? false;
+      // A wider release threshold prevents small distance changes from repeatedly starting a pinch.
       const pinched = wasPinched ? ratio < 0.4 : ratio <= 0.25;
       this.pinched.set(hand.id, pinched);
+      // Updates or releases the captured book.
       if (this.grip?.id === hand.id) {
-        const grip = this.grip;
-        if (!grip.target.reading && !Number.isFinite(this.hit(x, y, grip.target, 1.2))) grip.cancelled = true;
         if (!pinched) {
           this.grip = null;
-          if (!grip.target.reading && !grip.cancelled) this.onSelect?.(grip.target.book, time);
-        } else if (grip.target.reading) this.tilt = Math.max(-0.95, Math.min(-0.15,
+        } else this.tilt = Math.max(-0.95, Math.min(-0.15,
           this.grip.angle + (palm.center.y - this.grip.y) * 3 * this.grip.direction));
         this.blockedUntil = time + 220;
       } else if (pinched && !wasPinched && !this.grip && nearest && time >= this.blockedUntil) {
-        const root = this.group?.getObjectByName('holographic-workbook');
+        // Selects a shelf book as soon as the pinch begins.
+        if (!nearest.reading) {
+          this.blockedUntil = time + 220;
+          this.onSelect?.(nearest.book, time);
+          continue;
+        }
+        // Reverse the drag direction below the binding so either half can tilt the reading book naturally.
+        const root = this.group?.getObjectByName('workbook');
         let direction = 1;
         if (this.camera && root) {
           root.updateWorldMatrix(true, false);
@@ -99,7 +114,7 @@ export class BookView {
           ray.setFromCamera(new Vector2(1 - thumb.x - tip.x, 1 - thumb.y - tip.y), this.camera);
           if (ray.ray.intersectPlane(plane, point)) direction = root.worldToLocal(point).y < -1e-6 ? -1 : 1;
         }
-        this.grip = { id: hand.id, y: palm.center.y, angle: this.tilt, direction, target: nearest, cancelled: false };
+        this.grip = { id: hand.id, y: palm.center.y, angle: this.tilt, direction };
         this.blockedUntil = time + 220;
       }
     }
@@ -107,23 +122,27 @@ export class BookView {
     return this.tilting || time < this.blockedUntil;
   }
 
+  // Connects interaction to the scene camera and reading book.
   update(camera: Camera, group: Group | null): void {
     this.camera = camera;
     this.group = group;
   }
 }
 
+// Reuse scratch objects for the synchronous hit tests and swipe-side checks.
 const ray = new Raycaster();
 const plane = new Plane();
 const point = new Vector3();
 
+// Checks whether a swipe starts on the appropriate page side.
 export function correctBookSide(view: BookView, count: number, hand: TrackedHand, next: boolean): boolean {
   const camera = view.camera;
-  const root = view.group?.getObjectByName('holographic-workbook');
+  const root = view.group?.getObjectByName('workbook');
   const palm = measurePalm(hand, 1);
   if (!camera || !root || !palm) return false;
   root.updateWorldMatrix(true, false);
   plane.set(new Vector3(0, 0, 1), -bindingAxis(count)).applyMatrix4(root.matrixWorld);
+  // measurePalm already mirrors X and negates Y. Convert that center to camera coordinates once.
   ray.setFromCamera(new Vector2(palm.center.x * 2 - 1, palm.center.y * 2 + 1), camera);
   if (!ray.ray.intersectPlane(plane, point)) return false;
   root.worldToLocal(point);

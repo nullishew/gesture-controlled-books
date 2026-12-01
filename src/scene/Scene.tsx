@@ -1,20 +1,23 @@
+// Displays the workspace, book collection, camera monitor and tracked hands.
 import { createRef, Suspense, useEffect, useMemo } from "react";
 import type { ReactElement } from "react";
 import { useFrame } from '@react-three/fiber';
 import { CanvasTexture, ExtrudeGeometry, MathUtils, Shape, SRGBColorSpace, VideoTexture } from 'three';
-import type { Group, Mesh, MeshBasicMaterial } from 'three';
+import type { Group, LineSegments } from 'three';
 import type { BookTarget, BookView } from '../bookInteraction';
 import type { TrackedHand } from "../hooks/useHandTracking";
 import HandModel from "../components/handModel";
 import Book from "../components/Book";
-import { BookHTML, COVER_HEIGHT, COVER_WIDTH } from '../components/Book';
+import { COVER_HEIGHT, COVER_WIDTH } from '../components/Book';
 import type { Workbook } from "../components/Book";
 
+// Slot identity selects the reading book. Each other entry's home indexes its current shelf position.
 export type BookSlot = { book: Workbook | null };
 export type LibraryBook = { book: Workbook; home: number };
 
 type XYZ = [number, number, number];
 
+// Scene positions are in meters. Four shelf centers leave room for the camera monitor in the middle.
 const bookPosition: XYZ = [0, 0.97, 0.18];
 const bookRotation: XYZ = [-0.28, 0, 0];
 const libraryCenters = [-0.47, -0.235, 0.235, 0.47];
@@ -22,6 +25,7 @@ const libraryHeight = 1.31;
 const libraryScale = 0.78;
 const railTop = libraryHeight - COVER_HEIGHT * 0.21 * libraryScale / 2;
 
+// Builds a rounded workspace block.
 function FurnitureBlock({ size, position, color = '#9da3aa' }: { size: XYZ; position: XYZ; color?: string }): ReactElement {
   const [width, height, depth] = size;
   const geometry = useMemo(() => {
@@ -39,6 +43,7 @@ function FurnitureBlock({ size, position, color = '#9da3aa' }: { size: XYZ; posi
     </mesh>;
 }
 
+// Displays the shelf and retaining rail.
 function BookDock(): ReactElement {
   return <group name="book-dock">
     <FurnitureBlock size={[1.20, 0.026, 0.22]} position={[0, railTop - 0.013, -0.58]} />
@@ -46,7 +51,9 @@ function BookDock(): ReactElement {
   </group>;
 }
 
+// Displays the camera feed or idle screen on the shelf.
 function CameraMonitor({ video }: { video: HTMLVideoElement | null }): ReactElement {
+  // Paint the idle screen once, then swap its texture for the live feed while a camera is attached.
   const idle = useMemo(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
@@ -71,6 +78,7 @@ function CameraMonitor({ video }: { video: HTMLVideoElement | null }): ReactElem
     texture.colorSpace = SRGBColorSpace;
     return texture;
   }, []);
+  // Mirror the feed to match the hand pointer. The screen dimensions below preserve its aspect ratio.
   const live = useMemo(() => {
     if (!video) return null;
     const texture = new VideoTexture(video);
@@ -103,9 +111,11 @@ function CameraMonitor({ video }: { video: HTMLVideoElement | null }): ReactElem
   </group>;
 }
 
-// World-space grids keep the board and work plane readable as one coordinate space.
+// Draws the backboard and work-surface grids.
 function WorkspaceGrid({ horizontal = false }: { horizontal?: boolean }): ReactElement {
   const lines = useMemo(() => {
+    // Place the grid on the tabletop X/Z plane or the backboard X/Y plane, slightly above the surface.
+    // Every fifth line is stronger to make distances easier to compare.
     const minor: number[] = [];
     const major: number[] = [];
     const segment = (target: number[], x1: number, v1: number, x2: number, v2: number): void => {
@@ -133,6 +143,7 @@ function WorkspaceGrid({ horizontal = false }: { horizontal?: boolean }): ReactE
   </group>;
 }
 
+// Displays the backboard and work surface.
 function Workspace(): ReactElement {
   return <group name="workspace">
     <mesh name="backboard" position={[0, 1.7, -0.71]} receiveShadow>
@@ -148,27 +159,38 @@ function Workspace(): ReactElement {
   </group>;
 }
 
-type SpellSceneProps = { hands: TrackedHand[]; slot: BookSlot; view: BookView; library: LibraryBook[]; video: HTMLVideoElement | null };
+type SceneProps = { hands: TrackedHand[]; slot: BookSlot; view: BookView; library: LibraryBook[]; video: HTMLVideoElement | null };
 
-export default function SpellScene({ hands, slot, view, library, video }: SpellSceneProps): ReactElement {
+// Arranges the books and tracked hands in the workspace.
+export default function Scene({ hands, slot, view, library, video }: SceneProps): ReactElement {
+  // Keep book groups mounted so a new selection can retarget an ongoing flight from its current pose.
   const groups = useMemo(() => library.map(() => createRef<Group>()), [library]);
-  const highlights = useMemo(() => library.map(() => createRef<Mesh>()), [library]);
-  const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+  const cues = useMemo(() => library.map(() => createRef<LineSegments>()), [library]);
+  // Outline a closed cover at Book's 0.210 scene scale, with a small targeting margin.
+  const cuePoints = useMemo(() => {
+    const x = COVER_WIDTH * 0.21 / 2 + 0.004;
+    const y = COVER_HEIGHT * 0.21 / 2 + 0.004;
+    return new Float32Array([-x, -y, 0, x, -y, 0, x, -y, 0, x, y, 0,
+      x, y, 0, -x, y, 0, -x, y, 0, -x, -y, 0]);
+  }, []);
   const initial = useMemo(() => library.map(entry => ({
     position: (entry.book === slot.book ? bookPosition : [libraryCenters[entry.home], libraryHeight, -0.56]) as XYZ,
     rotation: entry.book === slot.book ? bookRotation : [0, 0, 0] as XYZ,
     scale: entry.book === slot.book ? 1 : libraryScale,
   })), [library, slot]);
+  // Moves every book toward its current shelf or reading position.
   useFrame(({ camera }, delta) => {
-    const speed = reducedMotion.matches ? Infinity : 12;
+    const speed = 12;
     const targets: BookTarget[] = [];
     for (let index = 0; index < library.length; index++) {
       const entry = library[index];
       const group = groups[index].current;
       if (!group) continue;
       const reading = entry.book === slot.book;
-      const highlighted = !reading && (view.selecting === entry.book || view.hovered === entry.book);
-      const destination = reading ? bookPosition : [libraryCenters[entry.home], libraryHeight + (view.selecting === entry.book ? 0.025 : 0), -0.56];
+      const cue = cues[index].current;
+      if (cue) cue.scale.setScalar(!reading && view.hovered === entry.book ? 1 : 0);
+      // Damp toward the latest destination, even if selection changes mid-flight.
+      const destination = reading ? bookPosition : [libraryCenters[entry.home], libraryHeight, -0.56];
       for (const [axis, value] of destination.entries()) {
         const key = (['x', 'y', 'z'] as const)[axis];
         const next = MathUtils.damp(group.position[key], value, speed, delta);
@@ -178,16 +200,13 @@ export default function SpellScene({ hands, slot, view, library, video }: SpellS
       group.scale.setScalar(scale);
       const angle = MathUtils.damp(group.rotation.x, reading ? view.tilt : 0, speed, delta);
       group.rotation.set(Math.abs(angle - (reading ? view.tilt : 0)) < 0.0001 ? (reading ? view.tilt : 0) : angle, 0, 0);
-      const highlight = highlights[index].current;
-      if (highlight) {
-        highlight.scale.setScalar(highlighted ? 1 : 0);
-        (highlight.material as MeshBasicMaterial).setValues({ opacity: view.selecting === entry.book ? 0.7 : 0.32 });
-      }
+      // Publish the moved transforms before book motion (-3), sheet hinges (-2) and face visibility (-1).
       targets.push({ book: entry.book, group, reading });
       if (reading) view.update(camera, group);
     }
     view.setTargets(targets);
   }, -4);
+  // Displays the workspace objects and lighting.
   return (
     <>
       <ambientLight intensity={0.12} />
@@ -196,7 +215,6 @@ export default function SpellScene({ hands, slot, view, library, video }: SpellS
         shadow-camera-top={2} shadow-camera-bottom={-2} shadow-camera-near={0.1}
         shadow-camera-far={6} shadow-normalBias={0.001} shadow-bias={-0.0001} />
       <Suspense fallback={null}>
-        <BookHTML />
         <Workspace />
         <BookDock />
         <CameraMonitor video={video} />
@@ -206,10 +224,11 @@ export default function SpellScene({ hands, slot, view, library, video }: SpellS
           <group key={index} ref={groups[index]} position={initial[index].position} rotation={initial[index].rotation} scale={initial[index].scale} name={`library-book:${index}`}>
             {entry.book === slot.book && <pointLight name="reading-book-light" color="#4aabff"
               position={[0, 0, 0.12]} intensity={0.35} distance={2} decay={2} />}
-            <mesh ref={highlights[index]} position={[0, 0, -0.008]} scale={0} raycast={() => {}}>
-              <planeGeometry args={[COVER_WIDTH * 0.21 + 0.012, COVER_HEIGHT * 0.21 + 0.012]} />
-              <meshBasicMaterial color="#9cbcff" transparent opacity={0.32} depthWrite={false} toneMapped={false} />
-            </mesh>
+            <lineSegments ref={cues[index]} name="shelf-target-cue" scale={0} position={[0, 0, 0.012]} raycast={() => {}}>
+              <bufferGeometry><bufferAttribute attach="attributes-position" args={[cuePoints, 3]} /></bufferGeometry>
+              <lineBasicMaterial color="#83b8de" toneMapped={false} />
+            </lineSegments>
+            {/* Cancel Book's internal placement so this outer group owns the scene destination. */}
             <group position={[0, -0.095, -0.11]}>
               <Book book={entry.book} interactive={entry.book === slot.book && !view.tilting} />
             </group>

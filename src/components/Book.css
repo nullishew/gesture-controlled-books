@@ -1,8 +1,14 @@
-.book-page { width: 768px; height: 1086px; padding: 76px; color: #082d54; font: 400 34px/1.4 Roboto, sans-serif; pointer-events: none !important; backface-visibility: hidden; }
+/* Styles printed page and cover content at the 768 x 1086 canvas size used by PageHTML. */
+.book-page { width: 768px; height: 1086px; padding: 76px; color: #082d54; font: 400 34px/1.4 Roboto, sans-serif; position: relative; overflow: hidden; }
 .book-page p { margin: 0 0 38px; color: inherit; font: inherit; }
 .book-page h1 { margin: 0 0 64px; font-size: 64px; line-height: 1.1; font-weight: 500; }
 .book-page .model-caption { position: absolute; top: 75%; left: 76px; right: 76px; color: #16406a; font-size: 30px; }
 
+/* Styles cover text. */
 .book-page .cover-content { color: #e8efff; }
 
+/* Gives study headings a light divider above their body text. */
 .book-page h1 { font-weight: 400; letter-spacing: -0.02em; padding-bottom: 28px; border-bottom: 2px solid #68b4ea; }
+
+/* Labels the current study page. */
+.book-page .page-number { font-size: 22px; letter-spacing: 0.08em; margin-bottom: 40px; }

@@ -1,9 +1,11 @@
+/* Sets the shared font, colors and page defaults. */
 @font-face {
   font-family: Roboto;
   src: url('/fonts/Roboto.ttf') format('truetype');
   font-weight: 100 900;
   font-display: swap;
 }
+/* Sets the shared text and color theme. */
 :root {
   font: 16px/1.5 Roboto, sans-serif;
   color: #d4deea;
@@ -14,6 +16,7 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+/* Sets page and button defaults. */
 * { box-sizing: border-box; }
 body { margin: 0; }
 button { font: inherit; }

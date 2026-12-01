@@ -1,5 +1,7 @@
+/* Styles the workspace controls and full-window scene. */
 .app { position: relative; width: 100%; height: 100vh; overflow: hidden;
   background: #111820; }
+/* Positions the camera and paging controls. */
 .camera-toolbar, .page-controls {
   position: absolute; z-index: 1; display: flex; align-items: center; gap: 12px;
 }
@@ -7,7 +9,7 @@
 .camera-toolbar button { pointer-events: auto; }
 .camera-toolbar p { margin: 0; color: #a9b8c9; font-size: 13px; line-height: 1.5; }
 .camera-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 9px; }
-.camera-indicator { width: 8px; height: 8px; border-radius: 50%; background: #2867a5; }
+/* Styles buttons and their interaction states. */
 .app button {
   display: inline-flex; align-items: center; justify-content: center; gap: 12px;
   min-height: 46px;
@@ -30,18 +32,18 @@
 .app .camera-toggle:hover:not(:disabled) { background: #1c2b3c; border-color: #4d5d6d; }
 .app .camera-toggle:active:not(:disabled) { background: #1c2b3c; }
 .app .camera-toggle:disabled { background: #263240; color: #b3c8ed; }
+/* Adds the paging arrows. */
 .page-controls button:first-child::before, .page-controls button:last-child::after {
   content: ''; width: 7px; height: 7px; border-top: 1.5px solid currentColor; border-right: 1.5px solid currentColor;
 }
 .page-controls button:first-child::before { transform: rotate(-135deg); }
 .page-controls button:last-child::after { transform: rotate(45deg); }
+/* Fills the window with the scene. */
 #scene-container { position: absolute; inset: 0; }
 #scene-container canvas { touch-action: none; }
 .page-controls { bottom: 24px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) {
-  .app button { transition: none; }
-}
 
+/* Keeps toolbar labels and controls on the same quiet text scale. */
 .camera-toolbar p, .app button {
   font-family: inherit;
   font-size: 13px;

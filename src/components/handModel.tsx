@@ -1,3 +1,4 @@
+// Animates the hand model from tracked hand and finger positions.
 import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
@@ -14,15 +15,17 @@ type Props = {
   handedness: Handedness | null;
 };
 
-// Native handedness of the GLB; calibrate once against a known hand.
+// The GLB is a right-hand rig. Opposite hands are posed in that rig's space, then reflected for display.
 const MODEL_HAND: Handedness = "Right";
 const MIRROR_DISPLAY = false;
+// A camera-facing plane through this scene position anchors the wrist, independently of inferred hand depth.
 const HAND_PLANE_ORIGIN = new Vector3(0, 0.985, 0.35);
 let nextHandRenderOrder = 100;
 
+// Maps this GLB's numbered bones to MediaPipe joints, in thumb-to-little-finger order.
+// The thumb starts at wrist 0 and skips joint 1. The other chains include a wrist-to-knuckle segment.
+// Joint diagram: https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker#models
 const FINGER_CHAINS = [
-  // This rig has no separate thumb CMC pivot (landmark 1).
-  // Its first thumb bone spans the wrist to thumb MCP instead.
   { bones: [1, 2, 3], landmarks: [0, 2, 3, 4] },
   { bones: [4, 5, 6, 7], landmarks: [0, 5, 6, 7, 8] },
   { bones: [8, 9, 10, 11], landmarks: [0, 9, 10, 11, 12] },
@@ -30,10 +33,12 @@ const FINGER_CHAINS = [
   { bones: [16, 17, 18, 19], landmarks: [0, 17, 18, 19, 20] },
 ];
 
+// Matches the numbered bone names stored in rigged_lowpoly_hand.glb.
 function boneName(index: number) {
   return `Bone${String(index).padStart(3, "0")}_Armature`;
 }
 
+// Prepares tracked joint positions for the hand model.
 function prepareHandPose(world: readonly Point[], handedness: Handedness | null) {
   if (
     !handedness ||
@@ -42,20 +47,18 @@ function prepareHandPose(world: readonly Point[], handedness: Handedness | null)
   )
     return null;
 
-  // Solve both anatomical hands in the model's native handedness.
   const opposite = handedness !== MODEL_HAND;
   const canonicalX = opposite ? -1 : 1;
-  // const canonicalX = 1;
 
+  // Flip image-style X/Y axes into model space, keeping the reflection separate from bone rotations.
   return {
     points: world.map((p) => new Vector3(-p.x * canonicalX, -p.y, p.z)),
-    // Restore the input's handedness, then mirror the displayed result once.
     displayX: canonicalX * (MIRROR_DISPLAY ? -1 : 1),
-    // displayX: canonicalX,
 
   };
 }
 
+// Finds the palm orientation from the wrist and knuckles.
 function palmOrientation(wrist: Vector3, indexBase: Vector3, littleBase: Vector3) {
   const forward = indexBase.clone().add(littleBase).multiplyScalar(0.5).sub(wrist);
   if (forward.lengthSq() < 1e-10) return null;
@@ -68,8 +71,9 @@ function palmOrientation(wrist: Vector3, indexBase: Vector3, littleBase: Vector3
   return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(across, forward, normal));
 }
 
+// Prepares a hand model for animation.
 function createRig(source: Group) {
-  // Each instance owns its bones; the cached GLB remains in its original pose.
+  // Give each tracked hand its own skeleton, materials and consecutive fill/outline draw orders.
   const model = clone(source);
   const material = createTrackedHandMaterial();
   const outlineMaterial = createTrackedHandOutline();
@@ -85,8 +89,8 @@ function createRig(source: Group) {
       object.onBeforeRender = renderer => renderer.clearStencil();
     }
   });
+  // Draw an expanded copy after the fill. The fill's stencil mask keeps the outline outside the silhouette.
   for (const mesh of meshes) {
-    // Share the posed skeleton so the silhouette follows every finger bend.
     const outline = mesh.clone(false);
     outline.material = outlineMaterial;
     outline.renderOrder = renderOrder + 1;
@@ -100,12 +104,15 @@ function createRig(source: Group) {
     if (!(object instanceof Bone)) throw new Error(`Missing hand bone: ${name}`);
     return object;
   }
+  // These are asset-specific palm anchors. Bone004 supplies the wrist reference used by this rig.
   const wrist = bone("Bone004_Armature").getWorldPosition(new Vector3());
   const indexBase = bone("Bone005_Armature").getWorldPosition(new Vector3());
   const littleBase = bone("Bone017_Armature").getWorldPosition(new Vector3());
   const restPalm = palmOrientation(wrist, indexBase, littleBase);
   if (!restPalm) throw new Error("Cannot determine the model's rest palm orientation.");
 
+  // Save each segment's resting direction so tracked directions can rotate it without losing its rest pose.
+  // Terminal bones have no child to measure, so their local +Y axis supplies the direction.
   const segments = FINGER_CHAINS.flatMap(({ bones, landmarks }) =>
     bones.map((id, index) => {
       const joint = bone(boneName(id));
@@ -114,8 +121,6 @@ function createRig(source: Group) {
         throw new Error(`Unexpected hand hierarchy after ${joint.name}.`);
       }
       const restRotation = joint.quaternion.clone();
-      // GLB terminal bones have no child/tail node. This Blender rig uses
-      // local +Y along each bone, as confirmed by its nonterminal joints.
       const axis = next ? next.position.clone() : new Vector3(0, 1, 0);
       return {
         bone: joint,
@@ -142,18 +147,19 @@ function createRig(source: Group) {
 type Rig = ReturnType<typeof createRig>;
 type PreparedPose = NonNullable<ReturnType<typeof prepareHandPose>>;
 
+// Applies the tracked palm and finger pose.
 function applyPose(rig: Rig, pose: PreparedPose, display: Group, hand: Group) {
   const points = pose.points;
   const orientation = palmOrientation(points[0], points[5], points[17]);
   if (!orientation) return false;
 
+  // Align the whole palm first, then solve the fingers relative to that placement.
   display.scale.set(pose.displayX, 1, 1);
   hand.position.copy(points[0]);
   hand.quaternion.copy(orientation).multiply(rig.inverseRestPalm);
   display.updateWorldMatrix(true, true);
 
-  // Chains are ordered from palm to fingertip. Each child must use its
-  // parent's newly posed transform, not the parent's previous-frame pose.
+  // Convert tracked segment directions into each bone parent's space before applying the rotation.
   for (const segment of rig.segments) {
     const parent = segment.bone.parent;
     if (!parent) continue;
@@ -161,7 +167,6 @@ function applyPose(rig: Rig, pose: PreparedPose, display: Group, hand: Group) {
     if (rig.direction.lengthSq() < 1e-10) continue;
     parent.updateWorldMatrix(true, false);
 
-    // Full matrices preserve the solving frame across display reflections.
     rig.parentInverse.copy(parent.matrixWorld).invert().multiply(display.matrixWorld);
     rig.direction.transformDirection(rig.parentInverse);
     rig.adjustment.setFromUnitVectors(segment.restDirection, rig.direction);
@@ -171,6 +176,7 @@ function applyPose(rig: Rig, pose: PreparedPose, display: Group, hand: Group) {
   return true;
 }
 
+// Loads and displays a tracked hand.
 export default function HandModel({ landmarks, worldLandmarks, handedness }: Props) {
   const { scene } = useLoader(
     GLTFLoader,
@@ -186,6 +192,7 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
     normal: new Vector3(), anchor: new Vector3(), offset: new Vector3(),
   });
 
+  // Prepares the hidden skeleton inspection view.
   useEffect(() => {
     const helper = new SkeletonHelper(rig.model);
     const materials = Array.isArray(helper.material) ? helper.material : [helper.material];
@@ -203,6 +210,7 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
     };
   }, [rig, threeScene]);
 
+  // Releases the hand model resources.
   useEffect(() => () => {
     rig.material.dispose();
     rig.outlineMaterial.dispose();
@@ -213,6 +221,7 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
     skeletons.forEach(skeleton => skeleton.dispose());
   }, [rig]);
 
+  // Places and poses the hand from the latest tracking sample.
   useFrame((state) => {
     const display = displayRef.current;
     const hand = handRef.current;
@@ -222,7 +231,7 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
       ? prepareHandPose(worldLandmarks, handedness)
       : null;
     if (pose) {
-      // Keep the existing wrist control in the new camera's workspace.
+      // Cast the mirrored image wrist onto the placement plane through the actual scene camera.
       placement.current.pointer.set(1 - 2 * wrist.x, 1 - 2 * wrist.y);
       placement.current.ray.setFromCamera(placement.current.pointer, state.camera);
       placement.current.plane.setFromNormalAndCoplanarPoint(
@@ -230,6 +239,7 @@ export default function HandModel({ landmarks, worldLandmarks, handedness }: Pro
       );
       if (!placement.current.ray.ray.intersectPlane(placement.current.plane, placement.current.anchor)) return;
       display.quaternion.copy(state.camera.quaternion);
+      // Subtract the posed wrist offset so the wrist itself stays on the ray hit as the palm rotates.
       placement.current.offset.copy(pose.points[0]);
       placement.current.offset.x *= pose.displayX;
       placement.current.offset.applyQuaternion(display.quaternion);

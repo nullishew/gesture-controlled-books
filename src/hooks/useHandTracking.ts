@@ -1,10 +1,14 @@
+// Manages the webcam and supplies tracked hands to the app.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 import type { Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { GestureTracker } from "../gestures";
 
+// Opening and closing use two palms. This is the detector's maximum simultaneous hand count.
 const NUM_HANDS = 2;
 
+// MediaPipe supplies 21 image points for aiming and 21 hand-centered world points in meters for pose.
+// Joint diagram and output coordinates: https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker#models
 export type TrackedHand = {
   id: string;
   landmarks: NormalizedLandmark[];
@@ -12,16 +16,19 @@ export type TrackedHand = {
   handedness: "Left" | "Right";
 };
 
+// Stores the active camera session and tracking status.
 export function useHandTracking(gestureTracker: GestureTracker) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const trackerRef = useRef<HandLandmarker | null>(null);
+  // Incrementing the session invalidates pending camera/model loads after a stop or restart.
   const sessionRef = useRef(0);
   const startingRef = useRef(false);
 
   const [status, setStatus] = useState("idle");
   const [hands, setHands] = useState<TrackedHand[]>([]);
 
+  // Releases the camera and hand tracker.
   const releaseCamera = useCallback((): void => {
     sessionRef.current++;
     startingRef.current = false;
@@ -37,6 +44,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     trackerRef.current = null;
   }, []);
 
+  // Stops tracking and clears the visible hands.
   function stopCamera(): void {
     releaseCamera();
     setHands([]);
@@ -44,6 +52,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     setStatus("idle");
   }
 
+  // Starts a camera session.
   async function startCamera(): Promise<void> {
     if (startingRef.current || streamRef.current) return;
     const session = ++sessionRef.current;
@@ -53,6 +62,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     gestureTracker.update([]);
 
     try {
+      // Opens the webcam and starts its video.
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           width: { ideal: 1280 },
@@ -78,6 +88,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
       if (session !== sessionRef.current) return;
       console.log("Camera ready:", video.videoWidth, video.videoHeight);
 
+      // Load the local WASM runtime and model. VIDEO mode keeps tracking across successive camera frames.
       setStatus("loading-model");
       const assetBase = `${import.meta.env.BASE_URL}mediapipe/`;
       const vision = await FilesetResolver.forVisionTasks(`${assetBase}wasm`);
@@ -107,6 +118,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     }
   }
 
+  // Detects hands in each new camera frame.
   useEffect(() => {
     if (status !== "running") return;
     const video = videoRef.current;
@@ -120,12 +132,15 @@ export function useHandTracking(gestureTracker: GestureTracker) {
       if (!video || !tracker || videoRef.current !== video || trackerRef.current !== tracker) return;
       try {
         const hasFrame = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+        // Rendering can run faster than the camera. Infer only when the video has a new decoded frame.
         const isNewFrame = video.currentTime !== lastVideoTime;
         if (hasFrame && isNewFrame) {
           lastVideoTime = video.currentTime;
           const frameTime = performance.now();
           const result = tracker.detectForVideo(video, frameTime);
+          // Passes detected hands to the view and gestures.
           const detectedHands: TrackedHand[] = [];
+          // Labels plus occurrence counts identify this sample's hands. They are not persistent detector IDs.
           const counts = { Left: 0, Right: 0 };
           result.landmarks.forEach((landmarks, index) => {
             const label = result.handedness[index]?.[0]?.categoryName;
@@ -158,6 +173,7 @@ export function useHandTracking(gestureTracker: GestureTracker) {
     };
   }, [status, gestureTracker, releaseCamera]);
 
+  // Releases the camera when the app closes.
   useEffect(() => releaseCamera, [releaseCamera]);
 
   return {

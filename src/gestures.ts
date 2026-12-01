@@ -1,6 +1,8 @@
+// Recognizes hand gestures and runs their assigned actions.
 import type { TrackedHand } from "./hooks/useHandTracking";
 import { Vector2, Vector3 } from 'three';
 
+// Describes hand samples, gestures and actions.
 export type HandFrame = { hands: readonly TrackedHand[]; time: number; imageAspectRatio?: number };
 
 export type Gesture = {
@@ -17,15 +19,18 @@ export type GestureEvent = { time: number; gesture: string; action: string; acce
 
 export type Palm = { id: string; center: Vector2; size: number; up: Vector3; normal: Vector3 };
 
+// Measures a palm with mirrored, aspect-scaled image coordinates and a handedness-corrected world normal.
+// Image Y points up here by becoming negative. Size is measured in image units for distance comparisons.
 export function measurePalm(hand: TrackedHand, aspect: number): Palm | null {
   const { landmarks: image, worldLandmarks: world } = hand;
   if (image.length !== 21 || world.length !== 21
     || ![...image, ...world].every(p => [p.x, p.y, p.z].every(Number.isFinite))) return null;
+  // MediaPipe uses wrist 0 and finger bases 5, 9, 13 and 17. The middle base sets palm length.
+  // Joint diagram: https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker#models
   const point = (i: number): Vector3 => new Vector3(-world[i].x, -world[i].y, world[i].z);
   const up = point(9).sub(point(0));
   const across = point(5).sub(point(17));
   const normal = across.clone().cross(up);
-  // Either palm axis can establish scale when the other is foreshortened.
   const length = Math.hypot((image[9].x - image[0].x) * aspect, image[9].y - image[0].y);
   const width = Math.hypot((image[5].x - image[17].x) * aspect, image[5].y - image[17].y);
   const size = Math.max(length, across.length() > 1e-6 ? width * up.length() / across.length() : 0);
@@ -36,11 +41,11 @@ export function measurePalm(hand: TrackedHand, aspect: number): Palm | null {
   return { id: hand.id, center: center.multiplyScalar(0.25), size, up: up.normalize(), normal };
 }
 
+// Tracks recent hand movement and dispatches gestures.
 export class GestureTracker {
   time = -Infinity;
   onGesture?: (event: GestureEvent) => void;
   onFrame?: (frame: HandFrame) => boolean;
-  // Store recent camera frames and gestures that have already fired.
   private history: HandFrame[] = [];
   private activeGestures = new Set<string>();
 
@@ -50,8 +55,9 @@ export class GestureTracker {
     private historyMs = 400
   ) { }
 
+  // Accepts one detection sample with a millisecond timestamp. A consuming onFrame handler blocks gestures.
   update(hands: readonly TrackedHand[], time = performance.now(), imageAspectRatio = 1): void {
-    // track the history in the relevant timeframe and clear/reset when needed
+    // Updates the hand history.
     const previousFrame = this.history.at(-1);
     if (previousFrame && time <= previousFrame.time) {
       this.history = [];
@@ -61,34 +67,34 @@ export class GestureTracker {
     const frame: HandFrame = { hands, time, imageAspectRatio };
     this.history.push(frame);
     this.time = time;
+    // Pinch manipulation consumes the sample and clears movement that could otherwise become a swipe.
     if (this.onFrame?.(frame)) {
       this.history = [];
       this.activeGestures.clear();
       return;
     }
 
-    // detect every supported gesture using the hand tracking history
+    // Recognizes gestures and runs eligible actions.
     const detectedGestures = new Set<string>();
     for (const [name, gesture] of Object.entries(this.gestures)) {
-      // detect and register non duplicate gesture if it is being used
       const detectedHands = gesture.detectHands(this.history);
       if (detectedHands.length === 0) continue;
       detectedGestures.add(name);
+      // Fire once while a detector stays matched, including when its action condition rejects the gesture.
       if (this.activeGestures.has(name)) continue;
 
-      // activate gesture action if the conditions to use it are satisfied
       const action = this.actions[gesture.action];
       const accepted = action?.condition() ?? false;
       this.onGesture?.({ time, gesture: name, action: gesture.action, accepted });
       if (accepted) action.apply(detectedHands);
     }
 
-    // Remember gestures that are still detected to avoid firing every frame
     this.activeGestures = detectedGestures;
   }
 }
 
 
+// Recognizes a palm swipe in the requested direction.
 export function createSwipe(
   direction: "left" | "right",
   action: string,
@@ -98,6 +104,7 @@ export function createSwipe(
       condition?: (start: TrackedHand, end: TrackedHand) => boolean;
     } = {},
 ): Gesture {
+  // Use the four knuckles for the screen-space center and the wrist-to-middle-base vector for size/angle.
   const measurePalm = ({ landmarks }: TrackedHand, aspect: number) => {
     const knuckles = [5, 9, 13, 17].map((index) => landmarks[index]);
     const x = (1 - knuckles.reduce((sum, point) => sum + point.x, 0) / 4) * aspect;
@@ -114,10 +121,10 @@ export function createSwipe(
     detectHands(history) {
       const current = history.at(-1);
       if (!current) return [];
+      // Compare only samples of the same hand within the swipe window.
       const recent = history.filter((frame) => frame.time < current.time && current.time - frame.time <= windowMs);
       return current.hands.filter((hand) => {
         const end = measurePalm(hand, current.imageAspectRatio ?? 1);
-        // Check recent palm movement in the requested screen direction.
         return recent.some((frame) => {
           const previous = frame.hands.find((sample) => sample.id === hand.id);
           if (!previous || !condition(previous, hand)) return false;
@@ -125,6 +132,7 @@ export function createSwipe(
           if (start.length === 0) return false;
           const dx = end.x - start.x;
           const dy = end.y - start.y;
+          // Normalize travel by palm length. A smaller sweep can qualify when accompanied by wrist rotation.
           const travel = dx * (direction === 'left' ? -1 : 1) / start.length;
           const vertical = Math.abs(dy) / start.length;
           const angle = end.angle - start.angle;
@@ -136,7 +144,9 @@ export function createSwipe(
   };
 }
 
+// Recognizes two-hand book opening and closing.
 export function createBookGesture(open: boolean, action: string): Gesture {
+  // Consume completed transitions so an old closed/open pose cannot trigger another action.
   let consumedThrough = -Infinity;
   let lastTime = -Infinity;
   const angle = (a: Palm, b: Palm): number => Math.PI - a.normal.angleTo(b.normal);
@@ -151,8 +161,10 @@ export function createBookGesture(open: boolean, action: string): Gesture {
       if (current.time <= lastTime) consumedThrough = -Infinity;
       lastTime = current.time;
       if (current.hands.length !== 2) return [];
+      // Both palms must point roughly the same way along the fingers before comparing their normals.
       const [a, b] = current.hands.map(h => measurePalm(h, current.imageAspectRatio ?? 1));
       if (!a || !b || a.up.angleTo(b.up) > Math.PI / 3) return [];
+      // Compares earlier and current palm poses.
       for (const frame of history) {
         if (frame.time <= consumedThrough || frame.time >= current.time || current.time - frame.time > 700) continue;
         const first = frame.hands.find(h => h.id === a.id);
@@ -163,6 +175,7 @@ export function createBookGesture(open: boolean, action: string): Gesture {
         if (!p || !q || p.up.angleTo(q.up) > Math.PI / 3) continue;
         const before = angle(p, q);
         const after = angle(a, b);
+        // These are app gesture thresholds. The hands must also be nearby at the closed end of the motion.
         const closedAngle = 40 * Math.PI / 180;
         const openAngle = 110 * Math.PI / 180;
         const matches = open

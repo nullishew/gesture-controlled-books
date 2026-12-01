@@ -1,9 +1,12 @@
+// Displays tracked hand joints and connections for inspection.
 import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import type { Landmark } from "@mediapipe/tasks-vision";
 import { BufferGeometry, DynamicDrawUsage, Group, InstancedMesh, Matrix4 } from "three";
 
 type Props = { worldLandmarks: Landmark[] };
+// MediaPipe's 21 joints form five finger chains and a palm loop. These pairs index that joint array.
+// Joint diagram: https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker#models
 const CONNECTIONS = [
   [0, 1],
   [1, 2],
@@ -28,6 +31,7 @@ const CONNECTIONS = [
   [17, 0],
 ];
 
+// Prepares the joint and connection display.
 export default function HandSkeleton({ worldLandmarks }: Props) {
   const groupRef = useRef<Group>(null);
   const jointsRef = useRef<InstancedMesh>(null);
@@ -36,6 +40,7 @@ export default function HandSkeleton({ worldLandmarks }: Props) {
   const matrix = useMemo(() => new Matrix4(), []);
   const previous = useRef<Props["worldLandmarks"] | null>(null);
 
+  // Updates the display from tracked joint positions.
   useFrame(() => {
     const group = groupRef.current;
     const joints = jointsRef.current;
@@ -50,6 +55,7 @@ export default function HandSkeleton({ worldLandmarks }: Props) {
       );
     group.visible = valid;
     if (!valid) return;
+    // Update all sphere transforms and line endpoints together, then mark both GPU buffers dirty.
     worldLandmarks.forEach((point, index) => {
       matrix.makeTranslation(-point.x, -point.y, point.z);
       joints.setMatrixAt(index, matrix);
@@ -65,6 +71,7 @@ export default function HandSkeleton({ worldLandmarks }: Props) {
     attribute.needsUpdate = true;
   });
 
+  // Draws the joints and their connections.
   return (
     <group ref={groupRef} visible={false}>
       <instancedMesh ref={jointsRef} args={[undefined, undefined, 21]} frustumCulled={false}>
