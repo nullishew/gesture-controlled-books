@@ -1,14 +1,14 @@
 import { AlwaysStencilFunc, BackSide, KeepStencilOp, MeshBasicMaterial, MeshStandardMaterial, NotEqualStencilFunc, ReplaceStencilOp, Vector2 } from "three";
 
-const referenceFill = "#1d2835";
-const referenceOutline = "#8bc9ed";
+const referenceFill = "#08152c";
+const referenceOutline = "#298fdf";
 
 // Makes the hand see-through and keeps it visible over the book.
 export function createTrackedHandMaterial(): MeshBasicMaterial {
   return new MeshBasicMaterial({
     color: referenceFill,
     transparent: true,
-    opacity: 0.18,
+    opacity: 0.45,
     depthWrite: false,
     depthTest: false,
     toneMapped: false,
@@ -24,7 +24,7 @@ export function createTrackedHandOutline(): MeshStandardMaterial {
   const resolution = new Vector2(1, 1);
   const material = new MeshStandardMaterial({
     color: referenceOutline,
-    side: BackSide, transparent: true, opacity: 0.6, toneMapped: false,
+    side: BackSide, transparent: true, opacity: 0.75, toneMapped: false,
     depthTest: false, depthWrite: false,
     stencilWrite: true, stencilRef: 1, stencilFunc: NotEqualStencilFunc,
     stencilFail: KeepStencilOp, stencilZFail: KeepStencilOp, stencilZPass: KeepStencilOp,
@@ -38,7 +38,7 @@ export function createTrackedHandOutline(): MeshStandardMaterial {
       vec2 direction = -transformedNormal.xy;
       float magnitude = length(direction);
       if (magnitude > 0.0001) {
-        gl_Position.xy += direction / magnitude * gl_Position.w * 1.6 / outlineResolution;
+        gl_Position.xy += direction / magnitude * gl_Position.w * 2.0 / outlineResolution;
       }
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
@@ -46,6 +46,6 @@ export function createTrackedHandOutline(): MeshStandardMaterial {
       #include <opaque_fragment>
     `);
   };
-  material.customProgramCacheKey = () => 'tracked-hand-outline-v3';
+  material.customProgramCacheKey = () => 'tracked-hand-outline-v6';
   return material;
 }

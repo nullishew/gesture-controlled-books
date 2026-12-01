@@ -6,8 +6,8 @@
 }
 :root {
   font: 16px/1.5 Roboto, sans-serif;
-  color: #f0f4ff;
-  background: #080c17;
+  color: #d4deea;
+  background: #111820;
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -17,4 +17,4 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 button { font: inherit; }
-button:focus-visible { outline: 2px solid #8bc9ed; outline-offset: 4px; }
+button:focus-visible { outline: 2px solid #2867a5; outline-offset: 4px; }

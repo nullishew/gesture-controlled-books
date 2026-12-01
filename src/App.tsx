@@ -4,23 +4,48 @@ import type { ReactElement } from 'react';
 import { Canvas } from '@react-three/fiber';
 import SpellScene from './scene/SpellScene';
 import { useHandTracking } from './hooks/useHandTracking';
-import type { BookSlot } from './scene/SpellScene';
-import { canPage, createBookMotion, requestPage, setBookOpen } from './components/Book';
+import type { BookSlot, LibraryBook } from './scene/SpellScene';
+import { canPage, createBookMotion, requestPage, requestTurn, setBookOpen } from './components/Book';
 import { createBookGesture, createSwipe, GestureTracker } from './gestures';
 import { BookView, correctBookSide } from './bookInteraction';
 import { FrontCover, ModelPage, ModelsPage, TextPage } from './books/PrototypePages';
 
 function App(): ReactElement {
-  const [slot] = useState<BookSlot>(() => {
+  const [, refreshBooks] = useState(0);
+  const [{ slot, view, library }] = useState(() => {
     const sheets = [{ front: ModelPage, back: TextPage }, { front: ModelsPage, back: ModelPage }];
     const motion = createBookMotion(sheets.length);
-    return { book: { sheets, motion, cover: { Front: FrontCover, InsideFront: TextPage } } };
+    const prototype = { sheets, motion, cover: { Front: FrontCover } };
+    const slot: BookSlot = { book: null };
+    const view = new BookView();
+    const books: LibraryBook[] = Array.from({ length: 5 }, (_, index) => {
+      const motion = index === 0 ? prototype.motion : createBookMotion(prototype.sheets.length);
+      if (index !== 0) Object.assign(motion, { open: false, position: -1, target: -1 });
+      const Front = (props: Parameters<typeof FrontCover>[0]): ReactElement => <FrontCover {...props} title={`Workbook ${index + 1}`} />;
+      return { book: { ...prototype, motion, cover: { ...prototype.cover, Front } }, home: Math.max(0, index - 1) };
+    });
+    slot.book = books[0].book;
+    view.onSelect = (book, time) => {
+      const incoming = books.find(entry => entry.book === book);
+      const outgoing = books.find(entry => entry.book === slot.book);
+      if (!incoming || book === slot.book) return;
+      if (outgoing) {
+        outgoing.home = incoming.home;
+        setBookOpen(outgoing.book.motion, false, time);
+      }
+      slot.book = book;
+      view.resetTilt();
+      refreshBooks(value => value + 1);
+    };
+    return { slot, view, library: books };
   });
-  const [view] = useState(() => new BookView());
 
   const turnPage = useCallback((n: number): void => {
     const current = slot.book;
     if (current && !view.tilting) requestPage(current.motion, n);
+  }, [slot, view]);
+  const turnBook = useCallback((n: number): void => {
+    if (slot.book && !view.tilting) requestTurn(slot.book.motion, n);
   }, [slot, view]);
   const turnPageLeft = () => turnPage(-1);
   const turnPageRight = () => turnPage(1);
@@ -55,7 +80,7 @@ function App(): ReactElement {
     if (import.meta.env.DEV) tracker.onGesture = event => console.debug('[gesture]', event);
     return tracker;
   });
-  const { startCamera, stopCamera, status, hands } = useHandTracking(gestureTracker);
+  const { videoRef, startCamera, stopCamera, status, hands } = useHandTracking(gestureTracker);
   const cameraRunning = status === 'running';
   const cameraStarting = status === 'starting' || status === 'loading-model';
   const cameraLabel = cameraStarting ? 'Starting…' : cameraRunning ? 'Stop camera' : status === 'error' ? 'Retry camera' : 'Start camera';
@@ -64,13 +89,13 @@ function App(): ReactElement {
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
       if (event.target instanceof HTMLElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName)) return;
-      if (event.key === 'ArrowRight') { event.preventDefault(); turnPage(1); }
-      if (event.key === 'ArrowLeft') { event.preventDefault(); turnPage(-1); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); turnBook(1); }
+      if (event.key === 'ArrowLeft') { event.preventDefault(); turnBook(-1); }
       if (event.key === 'Home') { event.preventDefault(); view.resetTilt(); }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [turnPage, view]);
+  }, [turnBook, view]);
 
   return <main className="app">
     <header className="camera-toolbar">
@@ -84,15 +109,16 @@ function App(): ReactElement {
       </button>
       <p role="status">{cameraStatus}</p>
     </header>
-    <section id="scene-container" aria-label="Holographic workbook">
-      <Canvas shadows="percentage" gl={{ stencil: true }} dpr={[1, 2]} camera={{ position: [0, 1.05, 1.1], fov: 40, near: 0.01, far: 10 }}
+    <section id="scene-container" aria-label="Spatial workbook workspace">
+      <Canvas shadows="percentage" gl={{ stencil: true }} dpr={1} camera={{ position: [0, 1.05, 1.1], fov: 40, near: 0.01, far: 10 }}
         onCreated={({ camera }) => camera.lookAt(0, 1.05, -0.36)}>
-        <SpellScene hands={hands} slot={slot} view={view} />
+        <SpellScene hands={hands} slot={slot} view={view} library={library}
+          video={cameraRunning || status === 'loading-model' ? videoRef.current : null} />
       </Canvas>
     </section>
     <nav className="page-controls" aria-label="Workbook pages">
-      <button onClick={turnPageLeft}>Previous page</button>
-      <button onClick={turnPageRight}>Next page</button>
+      <button onClick={() => turnBook(-1)}>Previous page</button>
+      <button onClick={() => turnBook(1)}>Next page</button>
     </nav>
   </main>;
 }
