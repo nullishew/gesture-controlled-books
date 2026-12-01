@@ -20,12 +20,35 @@ npm run dev
 
 ## Gestures
 
-- **Open book:** As if opening a book the size of your phone, start with your palms clapped together and then open your palms outward while keeping them touching. [insert open book screenshot or recording here]
-- **Close book:** As if closing a book the size of your phone, start with your palms open face up and touching, then rotate your hands to clap them shut. [insert close book screenshot or recording here]
-- **Next page:** Swipe left, starting over the right page. [insert next page screenshot or recording here]
-- **Previous page:** Swipe right, starting over the left page. [insert previous page screenshot or recording here]
-- **Tilt book:** Pinch over the reading book, move up or down, then release. [insert tilt book screenshot or recording here]
-- **Select book:** Point at a book on the shelf and then pinch it to switch the book in the reading position. [insert select book screenshot or recording here]
+### Open Book
+
+As if opening a book the size of your phone, start with your palms clapped together and then open your palms outward while keeping them touching.
+
+<https://github.com/user-attachments/assets/5fd8ab84-8271-4c31-86c2-30125bb047c3>
+
+### Close Book
+
+As if closing a book the size of your phone, start with your palms open face up and touching, then rotate your hands to clap them shut.
+
+<https://github.com/user-attachments/assets/2a3b28b3-cbb2-4720-a852-1a80047a4c2f>
+
+### Turn Page
+
+Swipe left from the right page or swipe right from the left page to turn the page in each direction.
+
+<https://github.com/user-attachments/assets/7335a8f2-efe2-460b-a048-d92caf79c6b0>
+
+### Tilt Book
+
+Pinch over the reading book, move up or down, then release.
+
+<https://github.com/user-attachments/assets/3abf95a2-c17b-45e3-8cb0-9e001960a138>
+
+### Select Book
+
+Point at a book on the shelf and then pinch it to switch the book in the reading position.
+
+<https://github.com/user-attachments/assets/c8154fb0-8020-423d-8ca5-9898922ea0af>
 
 ## Dependencies
 
